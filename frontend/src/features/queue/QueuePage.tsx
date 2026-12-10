@@ -8,7 +8,7 @@ import { CopyDialog, PurgeDialog, type PurgeRequest } from './MediaDialogs'
 import { QueueView } from './QueueView'
 import { YoutubeDialog, YoutubeAuthenticationDialog, type YoutubeAuthenticationRequest } from './YoutubeDialogs'
 import { buildQueueRows, isBulkSelectable } from './queue-model'
-import type { QueueController } from './useQueue'
+import type { QueueController, YoutubeSubmitOutcome } from './useQueue'
 import './queue.css'
 
 type View = 'queue' | 'archive'
@@ -29,6 +29,8 @@ export function QueuePage({ queue, settings, capabilities, onChangeFolder, onRev
   const [copyResults, setCopyResults] = useState<ImportResult[] | null>(null)
   const [purgeRequest, setPurgeRequest] = useState<PurgeRequest>(null)
   const [youtubeDialogOpen, setYoutubeDialogOpen] = useState(false)
+  const [youtubeUrl, setYoutubeUrl] = useState('')
+  const [youtubeFailure, setYoutubeFailure] = useState<YoutubeSubmitOutcome | null>(null)
   const [youtubeAuthentication, setYoutubeAuthentication] = useState<YoutubeAuthenticationRequest | null>(null)
   const dragDepth = useRef(0)
   const [dragActive, setDragActive] = useState(false)
@@ -114,7 +116,7 @@ export function QueuePage({ queue, settings, capabilities, onChangeFolder, onRev
         <button className="icon-button" title="Open transcode folder" aria-label="Open transcode folder" onClick={() => void queue.openTranscodeFolder()}>
           <FolderOpen size={18} />
         </button>
-        <button className="button secondary" title={capabilities?.ytdlp ? 'Download an individual YouTube video to Ready' : 'yt-dlp is required for YouTube downloads'} onClick={() => setYoutubeDialogOpen(true)}>
+        <button className="button secondary" title={capabilities?.ytdlp && capabilities?.js_runtime ? 'Download an individual YouTube video to Ready' : 'Verified yt-dlp and Deno are required for YouTube downloads'} onClick={() => setYoutubeDialogOpen(true)}>
           <Download size={16} />Download from YouTube
         </button>
         {queue.runningJob && <button className="button danger" onClick={() => void queue.cancelActive()}>
@@ -171,16 +173,21 @@ export function QueuePage({ queue, settings, capabilities, onChangeFolder, onRev
       onConfirm={() => void confirmPurge()}
     />}
     {youtubeDialogOpen && <YoutubeDialog
-      available={Boolean(capabilities?.ytdlp)}
+      available={Boolean(capabilities?.ytdlp && capabilities?.js_runtime)}
       busy={queue.busy}
-      onCancel={() => setYoutubeDialogOpen(false)}
+      url={youtubeUrl}
+      onUrlChange={setYoutubeUrl}
+      failure={youtubeFailure}
+      onCancel={() => { setYoutubeDialogOpen(false); setYoutubeFailure(null) }}
       onReviewSetup={() => {
-        setYoutubeDialogOpen(false)
-        onReviewInstall(missingYoutubeComponents)
+        onReviewInstall(youtubeFailure?.status === 'youtube_challenge_failed' ? ['ytdlp']
+          : youtubeFailure?.status === 'javascript_runtime_required' ? ['js_runtime'] : missingYoutubeComponents)
       }}
       onConfirm={async (url, browser) => {
+        setYoutubeFailure(null)
         const outcome = await queue.submitYoutubeDownload(url, undefined, browser)
-        if (outcome.status === 'success') setYoutubeDialogOpen(false)
+        if (outcome.status === 'success') { setYoutubeDialogOpen(false); setYoutubeUrl('') }
+        if (outcome.status === 'javascript_runtime_required' || outcome.status === 'youtube_challenge_failed') setYoutubeFailure(outcome)
         if (outcome.status === 'authentication_required' || outcome.status === 'browser_cookies_unavailable') {
           setYoutubeDialogOpen(false)
           setYoutubeAuthentication({ url, cookiesUnavailable: outcome.status === 'browser_cookies_unavailable', diagnostic: outcome.diagnostic })
@@ -196,6 +203,12 @@ export function QueuePage({ queue, settings, capabilities, onChangeFolder, onRev
       onRetry={async (browser) => {
         const outcome = await queue.submitYoutubeDownload(youtubeAuthentication.url, youtubeAuthentication.retryId, browser)
         if (outcome.status === 'success') setYoutubeAuthentication(null)
+        else if (outcome.status === 'javascript_runtime_required' || outcome.status === 'youtube_challenge_failed') {
+          setYoutubeUrl(youtubeAuthentication.url)
+          setYoutubeAuthentication(null)
+          setYoutubeFailure(outcome)
+          setYoutubeDialogOpen(true)
+        }
         else setYoutubeAuthentication({ ...youtubeAuthentication, cookiesUnavailable: outcome.status === 'browser_cookies_unavailable', diagnostic: outcome.diagnostic })
         return outcome.status
       }}

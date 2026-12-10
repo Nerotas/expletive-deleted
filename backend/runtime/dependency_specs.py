@@ -29,7 +29,7 @@ WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3")
 
 WHISPER_LIBRARIES = ("faster-whisper",)
 
-YTDLP_VERSION = "2026.08.19"
+YTDLP_VERSION = "2026.12.06"
 
 YTDLP_RELEASE_URL = f"https://github.com/yt-dlp/yt-dlp/releases/download/{YTDLP_VERSION}/yt-dlp.exe"
 

@@ -148,6 +148,7 @@ export function QueueRow({
         ><ArchiveIcon size={13} />Archive</button>}
         {job?.status === 'failed' && (job.error?.code === 'authentication_required' || job.error?.code === 'browser_cookies_unavailable') && !pendingJob && <button disabled={busy} onClick={() => onAuthenticationRequired(job)}>Use browser session</button>}
         {job?.status === 'failed' && job.error?.code === 'javascript_runtime_required' && !pendingJob && <button disabled={busy} title="Download the approved JavaScript runtime yt-dlp needs to solve YouTube's challenge" onClick={() => onDownloadJavaScriptRuntime(job)}>Download JavaScript runtime</button>}
+        {job?.status === 'failed' && job.error?.code === 'youtube_challenge_failed' && !pendingJob && <button disabled={busy} onClick={() => onDownloadJavaScriptRuntime(job)}>Review YouTube setup</button>}
         {job?.status === 'failed' && job.error?.retryable && !['authentication_required', 'browser_cookies_unavailable', 'javascript_runtime_required'].includes(job.error.code) && !pendingJob && <button disabled={busy} onClick={() => void onRetry(job)}>Retry</button>}
       </div>
     </td>

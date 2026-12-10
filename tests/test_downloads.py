@@ -118,6 +118,11 @@ class DownloadManagerTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][js_runtime_index + 1], f"deno:{deno}")
         self.assertIn("--dump-single-json", run.call_args.args[0])
         self.assertIn("--skip-download", run.call_args.args[0])
+        self.assertIn("--extractor-args", run.call_args.args[0])
+        self.assertEqual(
+            run.call_args.args[0][run.call_args.args[0].index("--extractor-args") + 1],
+            "youtube:player_client=default,tv",
+        )
 
     def test_metadata_uses_selected_browser_cookies_only_when_requested(self):
         completed = MagicMock(returncode=0, stdout='{"title": "Example Movie"}', stderr="")
@@ -145,8 +150,10 @@ class DownloadManagerTests(unittest.TestCase):
         self.assertIsInstance(error, BrowserCookiesUnavailable)
         self.assertEqual(error.code, "browser_cookies_unavailable")
 
-    def test_unsolved_js_challenge_recommends_installing_a_runtime(self):
+    def test_unsolved_js_challenge_does_not_claim_an_installed_runtime_is_missing(self):
         output = (
+            '[youtube] [jsc:deno] Solving JS challenges using deno\n'
+            'Error running deno process (returncode: 1): TypeError: a.addOnDisposeCallback is not a function\n'
             "WARNING: [youtube] ohNTpnAs62E: n challenge solving failed: Some formats may be missing\n"
             "WARNING: Only images are available for download. use --list-formats to see them\n"
             "ERROR: [youtube] ohNTpnAs62E: Requested format is not available. Use --list-formats for a list of available formats"
@@ -154,9 +161,32 @@ class DownloadManagerTests(unittest.TestCase):
         error = DownloadManager._download_error(output)
 
         self.assertIsInstance(error, YtdlpJavaScriptChallengeUnsolved)
-        self.assertEqual(error.code, "javascript_runtime_required")
-        self.assertIn("Download JavaScript runtime", error.diagnostic)
+        self.assertEqual(error.code, "youtube_challenge_failed")
+        self.assertNotIn("could not find", str(error))
+        self.assertIn("yt-dlp", error.diagnostic)
         self.assertIn(output, error.diagnostic)
+
+    def test_explicit_missing_runtime_error_offers_runtime_setup(self):
+        output = (
+            "WARNING: No supported JavaScript runtime could be found.\n"
+            "WARNING: n challenge solving failed\n"
+            "ERROR: Requested format is not available"
+        )
+        error = DownloadManager._download_error(output)
+
+        self.assertEqual(error.code, "javascript_runtime_required")
+        self.assertIn(output, error.diagnostic)
+
+    def test_metadata_preserves_stdout_and_stderr_when_challenge_solving_fails(self):
+        output = "[youtube] [jsc:deno] Solving JS challenges using deno\n"
+        warning = "WARNING: Signature solving failed\nERROR: Requested format is not available"
+        completed = MagicMock(returncode=1, stdout=output, stderr=warning)
+        with patch("backend.jobs.downloads.subprocess.run", return_value=completed):
+            with self.assertRaises(YtdlpJavaScriptChallengeUnsolved) as caught:
+                DownloadManager._resolve_title(Path("yt-dlp.exe"), "https://youtu.be/dQw4w9WgXcQ")
+
+        self.assertIn(output, caught.exception.diagnostic)
+        self.assertIn(warning, caught.exception.diagnostic)
 
     def test_generic_download_failure_preserves_full_diagnostic_output(self):
         output = (

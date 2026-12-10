@@ -20,6 +20,12 @@ Python-only installer policy in
 FFmpeg, FFprobe, and the selected model are ready. yt-dlp and Deno are separate
 YouTube capabilities.
 
+The header calls this **Local processing ready**. Both YouTube components must
+verify before the download dialog accepts a URL. Component version checks do not
+guarantee access to a video or compatibility with future YouTube changes.
+Challenge-solver errors are distinct from explicit missing-runtime errors and
+offer the approved yt-dlp update through the existing consent flow.
+
 ## Packaged-runtime behavior
 
 The presence of private Python does not imply that processing packages or media

@@ -133,7 +133,7 @@ export function QueueView({
     onOpenOutput={queue.openOutput}
     onRetry={queue.retryJob}
     onAuthenticationRequired={onAuthenticationRequired}
-    onDownloadJavaScriptRuntime={() => onReviewInstall(['js_runtime'])}
+    onDownloadJavaScriptRuntime={(job) => onReviewInstall(job.error?.code === 'youtube_challenge_failed' ? ['ytdlp'] : ['js_runtime'])}
     onSubmit={queue.submitFile}
     onCancelRunning={queue.cancelJob}
     onRemoveQueued={queue.removeQueued}
@@ -167,7 +167,7 @@ export function QueueView({
     <p className="muted">Transcription may miss words or get their timing wrong. Review the transcript and listen to the finished copy before sharing. Progress and cancellation can pause while audio is being processed.</p>
 
     {activeRows.some(({ pendingJob, job }) => (pendingJob ?? job)?.status === 'transcribing') &&
-      <p className="muted">Preparing long files can take several minutes. Transcription progress measures completed speech audio across all batches. Speed is seconds of speech processed per second; the remaining time is an estimate. Progress updates arrive after each batch; an unchanged percentage does not necessarily mean the job has stopped.</p>}
+      <p className="muted">Preparing long files can take several minutes. Transcription processes the complete audio, including music and silence. Progress measures completed audio across all batches. Speed is seconds of audio processed per second; the remaining time is an estimate. Progress updates arrive after each batch; an unchanged percentage does not necessarily mean the job has stopped.</p>}
 
     {activeRows.map(activeJobRow)}
 

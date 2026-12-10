@@ -8,6 +8,18 @@ After 60 seconds, **Verification is taking longer than expected** means readines
 
 Only the latest check's component names and durations are retained in memory. Timings are replaced by the next check and cleared when the app closes; there are no growing debug-log files. Settings changes and approved setup request a fresh check, and obsolete results cannot restore readiness. Individual status requests have a two-second response limit; settings reads retain their 60-second response limit. Neither limit cancels media jobs or approves dependency installation.
 
+## YouTube Verification Fails Despite Local Readiness
+
+**Local processing ready** verifies local-file transcription and censoring, not access to YouTube. YouTube imports require both verified yt-dlp and Deno. A challenge-solver failure does not mean Deno is missing: the older August 2026 downloader can find Deno but crash on newer YouTube player scripts.
+
+Use **Review YouTube setup** in the download dialog or failed queue row to review the approved yt-dlp update before downloading it. The app preserves a URL entered in the dialog while setup is reviewed. Technical details distinguish a missing runtime from a failed YouTube challenge. Nothing installs without approval; browser cookies remain opt-in. YouTube changes can still require future downloader updates.
+
+## A Song Has Only a Few Transcribed Words
+
+Older transcription filtered for speech before recognition. That filter can discard most singing, leaving only a few spoken words even though the entire job appeared complete. New transcription feeds the complete audio to the same large-v3 model. Desktop batches contain consecutive clips no longer than 30 seconds, including the final partial clip; no speech-only filter removes music beforehand.
+
+Choose **Retranscribe** for an affected older transcript. The previous transcript is kept in `.history`; the original media and existing finished copies remain untouched. Recreate any censored copy only after reviewing the new transcript. Full-audio processing can take longer and hallucinate words in music or silence; it does not guarantee perfect lyrics or censoring.
+
 ## Audio Validation Fails
 
 Missing audio duration metadata, which is common in MKV files, does not mean the audio is empty. When the selected audio stream has inconclusive duration, the app decodes up to one second into an in-memory pipe, with a 15-second wait limit. Silence is valid audio. This check creates no media output and leaves the original unchanged.
@@ -143,7 +155,7 @@ Downloads, copies, transcription, and censoring have distinct queue states. Tran
 
 To censor a file, first create its transcript. Censor jobs use the persisted, verified transcript and fail without one; they do not transcribe the media again.
 
-Desktop transcription processes up to four chunks at a time. Loading the model and preparing the audio show an activity bar without a percentage; preparation for a long file can take several minutes. The transcription percentage measures completed speech audio across all batches, not the position of the last recognized word. One remaining-time estimate and processing speed appear after the first completed batch. For example, `speed 1.50x` means 1.5 seconds of speech processed per second, excluding loading and preparation. The estimate can change with the audio and does not include saving. Progress advances only after a batch finishes; the activity animation between updates does not represent additional completed work. Short files may finish in one batch without an intermediate estimate. The bar holds below 100% until the transcript is saved and verified. Cancelling can stop the separate transcription process during a batch, although audio preparation, validation, and other processing steps may still delay cancellation. If transcription fails or stops unexpectedly, limited memory is one possible cause: close other applications and retry. The app does not silently switch modes. The original and any previously verified transcript remain intact.
+Desktop transcription processes up to four consecutive chunks at a time, covering all audio without speech-only filtering. Loading the model and preparing the audio show an activity bar without a percentage; preparation for a long file can take several minutes. The transcription percentage measures completed audio across all batches, not the position of the last recognized word. One remaining-time estimate and processing speed appear after the first completed batch. For example, `speed 1.50x` means 1.5 seconds of audio processed per second, excluding loading and preparation. The estimate can change with the audio and does not include saving. Progress advances only after a batch finishes; the activity animation between updates does not represent additional completed work. Short files may finish in one batch without an intermediate estimate. The bar holds below 100% until the transcript is saved and verified. Cancelling can stop the separate transcription process during a batch, although audio preparation, validation, and other processing steps may still delay cancellation. If transcription fails or stops unexpectedly, limited memory is one possible cause: close other applications and retry. The app does not silently switch modes. The original and any previously verified transcript remain intact.
 
 ## Profanity Was Not Detected
 

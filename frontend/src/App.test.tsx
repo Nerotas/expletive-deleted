@@ -117,12 +117,12 @@ describe('desktop application renderer', () => {
     expect(screen.queryByText('Setup required')).not.toBeInTheDocument()
 
     await act(async () => completeCheck?.(readyCapabilities))
-    expect(await screen.findByText('Processing ready')).toBeInTheDocument()
+    expect(await screen.findByText('Local processing ready')).toBeInTheDocument()
   })
 
   it('refreshes readiness once per failed processing job without reloading settings', async () => {
     const { queryClient } = renderApp('/')
-    expect(await screen.findByText('Processing ready')).toBeInTheDocument()
+    expect(await screen.findByText('Local processing ready')).toBeInTheDocument()
     await waitFor(() => expect(desktopClient.getSettings).toHaveBeenCalled())
     const settingsReads = vi.mocked(desktopClient.getSettings).mock.calls.length
     const initialChecks = vi.mocked(desktopClient.getCapabilities).mock.calls.length
@@ -236,7 +236,7 @@ describe('desktop application renderer', () => {
     })
     renderApp('/onboarding')
 
-    expect(await screen.findByText('Processing ready')).toBeInTheDocument()
+    expect(await screen.findByText('Local processing ready')).toBeInTheDocument()
     const toolsRow = screen.getByText('YouTube tools').closest('article')!
     expect(within(toolsRow).getByText(/Set up YouTube tools or locate an existing installation/)).toBeInTheDocument()
     expect(within(toolsRow).getByText('Needs attention')).toBeInTheDocument()
@@ -771,6 +771,51 @@ describe('desktop application renderer', () => {
 
     expect(screen.getByRole('button', { name: 'Adding to Queue…' })).toBeDisabled()
     await act(async () => resolveDownload())
+  })
+
+  it('requires Deno setup even when yt-dlp and local processing are ready', async () => {
+    vi.mocked(desktopClient.getCapabilities).mockResolvedValue({
+      ...readyCapabilities, js_runtime: false,
+    })
+    const user = userEvent.setup()
+    renderApp('/')
+
+    expect(await screen.findByText('Local processing ready')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Download from YouTube' }))
+    expect(screen.queryByLabelText('YouTube URL')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Review YouTube setup' }))
+
+    await waitFor(() => expect(desktopClient.planDependencies).toHaveBeenCalledWith(['js_runtime']))
+    expect(desktopClient.submitYoutubeDownload).not.toHaveBeenCalled()
+    expect(desktopClient.installDependencies).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['youtube_challenge_failed', ['ytdlp']],
+    ['javascript_runtime_required', ['js_runtime']],
+  ] as const)('offers recovery for metadata failure %s without losing the URL', async (code, components) => {
+    const url = 'https://youtu.be/dQw4w9WgXcQ'
+    vi.mocked(desktopClient.submitYoutubeDownload).mockRejectedValueOnce(
+      Object.assign(new Error('YouTube verification failed'), { code, diagnostic: 'solver diagnostic' }),
+    )
+    const user = userEvent.setup()
+    renderApp('/')
+
+    await user.click(await screen.findByRole('button', { name: 'Download from YouTube' }))
+    await user.type(screen.getByLabelText('YouTube URL'), url)
+    await user.click(screen.getByRole('button', { name: 'Add to Queue' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Download from YouTube' })
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    await user.click(within(dialog).getByText('Technical details'))
+    expect(within(dialog).getByText('solver diagnostic')).toBeInTheDocument()
+    expect(screen.getByLabelText('YouTube URL')).toHaveValue(url)
+    expect(desktopClient.planDependencies).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Review YouTube setup' }))
+    await waitFor(() => expect(desktopClient.planDependencies).toHaveBeenCalledWith([...components]))
+    await user.click(within(await screen.findByRole('dialog', { name: 'Retrieve required components?' })).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByLabelText('YouTube URL')).toHaveValue(url)
+    expect(desktopClient.installDependencies).not.toHaveBeenCalled()
   })
 
   it('allows a signed-in browser session when adding a YouTube URL', async () => {

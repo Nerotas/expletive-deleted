@@ -86,7 +86,7 @@ The SIL Open Font License 1.1 is reproduced in Appendix C.
 
 ### Separately managed processing components
 
-The setup flow retrieves pinned yt-dlp `2026.08.19` and Deno `2.9.6` only
+The setup flow retrieves pinned yt-dlp `2026.12.06` and Deno `2.9.6` only
 after grouped user approval. yt-dlp is released under the Unlicense and Deno
 under the MIT License. The setup metadata displays each source, version,
 license, destination, and checksum before installation; the exact downloaded

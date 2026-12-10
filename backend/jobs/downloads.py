@@ -52,6 +52,14 @@ class BrowserCookiesUnavailable(RuntimeError):
 
 
 class YtdlpJavaScriptChallengeUnsolved(RuntimeError):
+    code = "youtube_challenge_failed"
+
+    def __init__(self, diagnostic: str):
+        super().__init__("YouTube's verification challenge could not be solved. Review YouTube setup to update yt-dlp, then retry.")
+        self.diagnostic = diagnostic
+
+
+class YtdlpJavaScriptRuntimeRequired(RuntimeError):
     code = "javascript_runtime_required"
 
     def __init__(self, diagnostic: str):
@@ -80,6 +88,11 @@ def _javascript_runtime_arguments() -> tuple[str, ...]:
     """Use the same Deno executable selected by runtime checks."""
     deno = resolve_deno_path()
     return ("--js-runtimes", f"deno:{deno}") if deno else ()
+
+
+def _youtube_arguments() -> tuple[str, ...]:
+    # Metadata and media requests must use the same clients and runtime.
+    return ("--ignore-config", "--extractor-args", "youtube:player_client=default,tv", *_javascript_runtime_arguments())
 
 
 @dataclass(frozen=True)
@@ -196,12 +209,9 @@ class DownloadManager:
             resources.enter_context(root.lease(staging / "source.mp4", create_parent=True))
             staging_identity = identity(staging)
             record, cancellation = self._records[job_id], self._cancellations[job_id]
-            command = [str(ytdlp), "--ignore-config"]
+            command = [str(ytdlp), *_youtube_arguments()]
             if record.cookie_browser:
                 command.extend(["--cookies-from-browser", record.cookie_browser])
-            # YouTube's default web client often serves only SABR (undownloadable) formats; add tv as a fallback client.
-            command.extend(["--extractor-args", "youtube:player_client=default,tv"])
-            command.extend(_javascript_runtime_arguments())
             command.extend([
                 "--ffmpeg-location", str(ffmpeg.parent),
                 "--no-playlist", "--newline",
@@ -251,8 +261,10 @@ class DownloadManager:
                 code, summary, diagnostic = "authentication_required", "YouTube needs your browser session", exc.diagnostic
             elif isinstance(exc, BrowserCookiesUnavailable):
                 code, summary, diagnostic = "browser_cookies_unavailable", "The selected browser session could not be read", exc.diagnostic
-            elif isinstance(exc, YtdlpJavaScriptChallengeUnsolved):
+            elif isinstance(exc, YtdlpJavaScriptRuntimeRequired):
                 code, summary, diagnostic = "javascript_runtime_required", "YouTube needs a JavaScript runtime installed", exc.diagnostic
+            elif isinstance(exc, YtdlpJavaScriptChallengeUnsolved):
+                code, summary, diagnostic = exc.code, "YouTube verification failed", exc.diagnostic
             else:
                 code, summary, diagnostic = "download_failed", "YouTube download failed", getattr(exc, "diagnostic", None) or traceback.format_exc()
             self._set(job_id, "failed", error=JobError(code, summary, str(exc), True, diagnostic), message=summary)
@@ -355,8 +367,7 @@ class DownloadManager:
         """Read structured metadata without downloading media or parsing console output."""
         command = [
             str(ytdlp),
-            "--ignore-config",
-            *_javascript_runtime_arguments(),
+            *_youtube_arguments(),
             *(["--cookies-from-browser", cookie_browser] if cookie_browser else []),
             "--no-playlist",
             "--skip-download",
@@ -371,8 +382,7 @@ class DownloadManager:
             errors="replace",
         )
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout).strip().splitlines()
-            raise DownloadManager._download_error(result.stderr or result.stdout)
+            raise DownloadManager._download_error("\n".join(filter(None, (result.stdout, result.stderr))))
         try:
             title = json.loads(result.stdout).get("title")
         except json.JSONDecodeError as exc:
@@ -389,15 +399,19 @@ class DownloadManager:
             "could not copy chrome cookie database",
         )):
             return BrowserCookiesUnavailable(detail)
+        if "no supported javascript runtime could be found" in detail.casefold():
+            return YtdlpJavaScriptRuntimeRequired(detail)
         challenge_markers = (
             "n challenge solving failed",
-            "only images are available for download",
+            "signature solving failed",
+            "[jsc] error solving",
         )
         if any(marker in detail.casefold() for marker in challenge_markers):
             return YtdlpJavaScriptChallengeUnsolved(
-                "YouTube's JavaScript challenge could not be solved, so only image formats were available. "
-                "Use the \"Download JavaScript runtime\" button on this download to install the approved, "
-                "verified runtime, then retry.\n\n" + detail
+                "YouTube's verification challenge failed. The JavaScript runtime may already be installed; "
+                "reinstalling it will not repair an outdated challenge solver. "
+                "Review YouTube setup to verify or update yt-dlp, then retry. "
+                "If the approved version still fails, a newer YouTube compatibility fix may be needed.\n\n" + detail
             )
         authentication_markers = (
             "sign in to confirm", "authentication", "login required", "cookies-from-browser",
