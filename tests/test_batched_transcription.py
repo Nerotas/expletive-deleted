@@ -2,6 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 from backend.runtime.transcription import transcribe_segments
 
 
@@ -12,7 +14,11 @@ class BatchedTranscriptionTests(unittest.TestCase):
             words=[SimpleNamespace(word=" Example", start=1.1, end=1.8)],
         )
         self.model = Mock()
+        self.model.feature_extractor.sampling_rate = 16000
+        self.model.feature_extractor.chunk_length = 30
         self.model.transcribe.return_value = (iter([self.segment]), None)
+        self.audio = np.zeros(16000, dtype=np.float32)
+        self.decode_audio = self.enterContext(patch("faster_whisper.audio.decode_audio", return_value=self.audio))
 
     def test_default_preserves_standard_options_and_shape(self):
         self.assertEqual(list(transcribe_segments(self.model, "faster-whisper", "clip.wav")), [{
@@ -20,7 +26,7 @@ class BatchedTranscriptionTests(unittest.TestCase):
             "words": [{"word": " Example", "start": 1.1, "end": 1.8}],
         }])
         self.model.transcribe.assert_called_once_with(
-            "clip.wav", language="en", word_timestamps=True, vad_filter=True,
+            "clip.wav", language="en", word_timestamps=True, vad_filter=False,
             condition_on_previous_text=True, hallucination_silence_threshold=2.0,
         )
 
@@ -32,11 +38,45 @@ class BatchedTranscriptionTests(unittest.TestCase):
                     self.model, "faster-whisper", "clip.wav", experimental_batch_size=size,
                 ))
                 pipeline.assert_called_once_with(model=self.model)
-                pipeline.return_value.transcribe.assert_called_once_with(
-                    "clip.wav", language="en", word_timestamps=True, vad_filter=True, batch_size=size,
-                )
+                pipeline.return_value.transcribe.assert_called_once()
+                self.assertIs(pipeline.return_value.transcribe.call_args.args[0], self.audio)
+                self.assertEqual(pipeline.return_value.transcribe.call_args.kwargs, {
+                    "language": "en", "word_timestamps": True, "vad_filter": False, "batch_size": size,
+                    "clip_timestamps": [{"start": 0.0, "end": 1.0}],
+                })
                 self.assertEqual(result[0]["words"][0]["start"], 1.1)
                 self.model.transcribe.assert_not_called()
+
+    def test_batch_submits_every_sample_including_music_and_the_final_partial_chunk(self):
+        audio = np.zeros(139 * 16000 + 77, dtype=np.float32)
+        self.decode_audio.return_value = audio
+        with patch("faster_whisper.BatchedInferencePipeline") as pipeline:
+            pipeline.return_value.transcribe.return_value = (iter([self.segment]), None)
+            list(transcribe_segments(self.model, "faster-whisper", "song.mp3", experimental_batch_size=4))
+
+        args, options = pipeline.return_value.transcribe.call_args
+        self.assertIs(args[0], audio)
+        self.assertFalse(options["vad_filter"])
+        clips = options["clip_timestamps"]
+        self.assertEqual(len(clips), 5)
+        self.assertEqual(clips[0]["start"], 0)
+        self.assertEqual(clips[-1]["end"], len(audio) / 16000)
+        samples = [(round(clip["start"] * 16000), round(clip["end"] * 16000)) for clip in clips]
+        self.assertTrue(all(0 < end - start <= 30 * 16000 for start, end in samples))
+        self.assertTrue(all(left[1] == right[0] for left, right in zip(samples, samples[1:])))
+        self.assertEqual(sum(end - start for start, end in samples), len(audio))
+
+    def test_empty_decoded_audio_never_starts_a_batch_or_reports_completion(self):
+        self.decode_audio.return_value = np.zeros(0, dtype=np.float32)
+        prepared = Mock()
+        with patch("faster_whisper.BatchedInferencePipeline") as pipeline:
+            with self.assertRaisesRegex(RuntimeError, "empty audio"):
+                list(transcribe_segments(
+                    self.model, "faster-whisper", "empty.mp3", experimental_batch_size=4,
+                    on_prepared=prepared,
+                ))
+        pipeline.assert_not_called()
+        prepared.assert_not_called()
 
     def test_batch_progress_combines_completed_speech_and_elapsed_time(self):
         progress = []

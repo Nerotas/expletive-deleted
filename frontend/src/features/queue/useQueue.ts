@@ -15,7 +15,7 @@ type QueueOptions = {
   pollInterval?: number
 }
 
-export type YoutubeSubmitResult = 'success' | 'authentication_required' | 'browser_cookies_unavailable' | 'failed'
+export type YoutubeSubmitResult = 'success' | 'authentication_required' | 'browser_cookies_unavailable' | 'javascript_runtime_required' | 'youtube_challenge_failed' | 'failed'
 export type YoutubeSubmitOutcome = { status: YoutubeSubmitResult; diagnostic?: string }
 
 function isAuthenticationRequired(reason: unknown): boolean {
@@ -34,6 +34,12 @@ function diagnosticOf(reason: unknown): string | undefined {
   if (typeof reason !== 'object' || reason === null) return undefined
   const diagnostic = (reason as { diagnostic?: unknown }).diagnostic
   return typeof diagnostic === 'string' ? diagnostic : undefined
+}
+
+function youtubeSetupFailure(reason: unknown): 'javascript_runtime_required' | 'youtube_challenge_failed' | undefined {
+  if (typeof reason !== 'object' || reason === null) return undefined
+  const code = (reason as { code?: unknown }).code
+  return code === 'javascript_runtime_required' || code === 'youtube_challenge_failed' ? code : undefined
 }
 
 export function useQueue({
@@ -60,11 +66,13 @@ export function useQueue({
   useEffect(() => {
     let needsCheck = false
     for (const job of query.data?.jobs ?? []) {
-      if (job.status !== 'failed' || job.error?.code !== 'processing_failed' || checkedFailures.current.has(job.id)) continue
+      if (job.status !== 'failed' || !job.error
+        || !['processing_failed', 'javascript_runtime_required', 'youtube_challenge_failed'].includes(job.error.code)
+        || checkedFailures.current.has(job.id)) continue
       checkedFailures.current.add(job.id)
       needsCheck = true
     }
-    // Processing errors can hide a missing runtime component; check once per failed job.
+    // Runtime-related errors can hide a missing component; check once per failed job.
     if (needsCheck) void queryClient.invalidateQueries({ queryKey: ['capabilities'] })
   }, [query.data, queryClient])
 
@@ -112,6 +120,11 @@ export function useQueue({
       } catch (reason) {
         const diagnostic = diagnosticOf(reason)
         if (isBrowserCookiesUnavailable(reason)) return { status: 'browser_cookies_unavailable', diagnostic }
+        const setupFailure = youtubeSetupFailure(reason)
+        if (setupFailure) {
+          void queryClient.invalidateQueries({ queryKey: ['capabilities'] })
+          return { status: setupFailure, diagnostic }
+        }
         return { status: isAuthenticationRequired(reason) ? 'authentication_required' : 'failed', diagnostic }
       }
     },

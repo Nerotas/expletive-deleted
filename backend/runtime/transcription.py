@@ -85,7 +85,7 @@ def transcribe_segments(
     on_prepared: Callable[[], None] | None = None,
     on_progress: Callable[[TranscriptionProgress], None] | None = None,
 ) -> Iterable[dict[str, Any]]:
-    """Normalize standard output, or explicitly opt into the experimental pipeline.
+    """Transcribe complete audio, using bounded consecutive chunks for batching.
 
     The 1.2.1 batched pipeline cannot condition on previous text or suppress
     silence hallucinations like standard inference. It is not an equivalent mode.
@@ -101,9 +101,10 @@ def transcribe_segments(
     if check_cancelled:
         check_cancelled()
     options: dict[str, Any] = {
-        "language": "en", "word_timestamps": True, "vad_filter": True,
+        "language": "en", "word_timestamps": True, "vad_filter": False,
     }
     transcriber = model
+    audio_input = media_path
     processed_seconds = 0.0
     total_seconds = 0.0
     inference_started = 0.0
@@ -114,7 +115,21 @@ def transcribe_segments(
         if version("faster-whisper") != "1.2.1":
             raise RuntimeError("The batching experiment requires faster-whisper 1.2.1; no automatic upgrade is allowed.")
         from faster_whisper import BatchedInferencePipeline
+        from faster_whisper.audio import decode_audio
 
+        sampling_rate = model.feature_extractor.sampling_rate
+        audio_input = decode_audio(media_path, sampling_rate=sampling_rate)
+        if check_cancelled:
+            check_cancelled()
+        if len(audio_input) == 0:
+            raise RuntimeError("The media decoded to empty audio; no transcript was created.")
+        # Explicit clips bypass speech-only VAD, which can discard nearly all singing.
+        # Each clip must fit Whisper's window or faster-whisper truncates it.
+        chunk_samples = min(30, model.feature_extractor.chunk_length) * sampling_rate
+        options["clip_timestamps"] = [
+            {"start": start / sampling_rate, "end": min(start + chunk_samples, len(audio_input)) / sampling_rate}
+            for start in range(0, len(audio_input), chunk_samples)
+        ]
         if on_progress is not None:
             class ProgressPipeline(BatchedInferencePipeline):
                 # The supported 1.2.1 forward call completes decoding and word alignment
@@ -139,7 +154,7 @@ def transcribe_segments(
         # A fresh wrapper avoids sharing its mutable timestamp state across runs.
         options["batch_size"] = experimental_batch_size
     try:
-        output, info = transcriber.transcribe(media_path, **options)
+        output, info = transcriber.transcribe(audio_input, **options)
         segments = iter(output)
     except RuntimeError as exc:
         if experimental_batch_size is None:
